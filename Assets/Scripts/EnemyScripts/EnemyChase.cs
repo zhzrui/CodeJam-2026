@@ -46,6 +46,14 @@ public class EnemyChase : MonoBehaviour
     private float nextRepathTime = 0f;
     //private bool isChaseMusicPlaying = false;
 
+    [Header("Stalking")]
+    [SerializeField] private float stalkInterval = 20f;  
+    [SerializeField] private float stalkDuration = 20f;  
+    [SerializeField] private float stalkSpeed = 3f;      
+
+    private float stalkCooldownTimer;
+    private float stalkTimer;
+
 
     // patrol points
     [Header("Patrol")]
@@ -85,6 +93,7 @@ public class EnemyChase : MonoBehaviour
 
         impulseSource = GetComponent<CinemachineImpulseSource>();
         if (chaseLight != null) chaseLight.enabled = false;
+        stalkCooldownTimer = stalkInterval;
     }
 
     //ENEMY STATES
@@ -93,7 +102,8 @@ public class EnemyChase : MonoBehaviour
         Idle,
         Chasing,
         Searching,
-        Inactive
+        Inactive,
+        Stalking
     }
 
     private EnemyStates state = EnemyStates.Idle; // DEFAULT ENEMY STATE
@@ -147,7 +157,16 @@ public class EnemyChase : MonoBehaviour
                 }
                 else
                 {
-                    Patrol();
+                    stalkCooldownTimer -= Time.deltaTime;
+                    if(stalkCooldownTimer <= 0f)
+                    {
+                        StartStalk();
+                    }
+                    else
+                    {
+                        Patrol();
+                    }
+                    
                 }
                 break;
 
@@ -162,6 +181,10 @@ public class EnemyChase : MonoBehaviour
             
             case EnemyStates.Searching:
                 Search();
+                break;
+            
+            case EnemyStates.Stalking:
+                Stalk();
                 break;
         }
     }
@@ -281,6 +304,8 @@ public class EnemyChase : MonoBehaviour
         waitingAtPoint = false;
         waitTimer = 0f;
         stuckTimer = 0f;
+
+        stalkCooldownTimer = stalkInterval;
 
         loseSightTimer = 0f;
         
@@ -402,6 +427,61 @@ public class EnemyChase : MonoBehaviour
             animator.SetBool("isSearching", false);
             isPatrolling = false;
             waitingAtPoint = false;
+            stalkCooldownTimer = stalkInterval;
+            state = EnemyStates.Idle;
+        }
+    }
+
+    // STALKING
+    private void StartStalk()
+    {
+        state = EnemyStates.Stalking;
+        if (chaseLight != null) chaseLight.enabled = false;
+        animator.SetBool("isSearching", false);
+        animator.SetBool("playerSpotted", false);
+
+        isPatrolling = false;
+        waitingAtPoint = false;
+        stuckTimer = 0f;
+        stalkTimer = stalkDuration;
+
+        agent.isStopped = false;
+        agent.speed = stalkSpeed;
+        agent.stoppingDistance = patrolStoppingDistance;
+
+        TrySetNavMeshDestination(player.position);
+    }
+
+    private void Stalk()
+    {
+        // Chase
+        if (CanSeePlayer())
+        {
+            StartChase();
+            return;
+        }
+
+        stalkTimer -= Time.deltaTime;
+
+        if (!agent.pathPending)
+        {
+            float arriveThreshold = Mathf.Max(agent.stoppingDistance, patrolArriveTolerance);
+            bool reached = !agent.hasPath || agent.remainingDistance <= arriveThreshold || agent.pathStatus == NavMeshPathStatus.PathInvalid;
+
+            if (reached)
+            {
+                // Search at destination
+                stalkCooldownTimer = stalkInterval;
+                StartSearch(transform.position, true);
+                return;
+            }
+        }
+
+        if (stalkTimer <= 0f)
+        {
+            // Go back to patrolling
+            stalkCooldownTimer = stalkInterval;
+            isPatrolling = false;
             state = EnemyStates.Idle;
         }
     }

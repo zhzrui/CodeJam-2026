@@ -19046,6 +19046,7 @@ MonoBehaviour:
   runningSource: {fileID: 1945981456}
   backgroundMusic: {fileID: 8300000, guid: 4c7a0c5c7d001ba47838c10b0f097aae, type: 3}
   chaseMusic: {fileID: 8300000, guid: 9d3f336ba27fa154d8b34095fbfb1c49, type: 3}
+  defaultFadeDuration: 0
   runningSFX: {fileID: 8300000, guid: 437746b3f12e83442ac75a06e8316055, type: 3}
   cameraSFX: {fileID: 8300000, guid: 3f4aa6f1044d3854a9f82feb4c1afab9, type: 3}
   screamSFX: {fileID: 8300000, guid: 8203cbd65c706d247b234c9926a421e2, type: 3}
@@ -22890,10 +22891,15 @@ MonoBehaviour:
   obstacleMask:
     serializedVersion: 2
     m_Bits: 128
+  loseSightTime: 5
+  searchDuration: 10
   chaseSpeed: 4
   stoppingDistance: 0
   repathInterval: 0.15
   navMeshSampleRadius: 2
+  stalkInterval: 20
+  stalkDuration: 20
+  stalkSpeed: 3
   patrolPoints:
   - {fileID: 652066982}
   - {fileID: 319485848}
