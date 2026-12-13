@@ -49,6 +49,8 @@ public class AudioManager : MonoBehaviour
     // looping bgm
     public void PlayMusic(AudioClip musicClip)
     {
+        // if music alrdy playing don't run it again
+        if (musicSource.clip == musicClip && musicSource.isPlaying) return;
         musicSource.clip = musicClip;
         musicSource.loop = true;
         musicSource.Play();

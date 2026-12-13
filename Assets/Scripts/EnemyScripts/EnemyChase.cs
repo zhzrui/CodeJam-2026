@@ -27,6 +27,16 @@ public class EnemyChase : MonoBehaviour
     [SerializeField] private float visionAngle = 360f;
     [SerializeField] private LayerMask obstacleMask; // idk why i have this but we might need this, loadbearing layermask
 
+    // searching state details
+    [Header("Searching State")]
+    [SerializeField] private float loseSightTime = 5f;   
+    [SerializeField] private float searchDuration = 10f; 
+
+    private Vector3 lastKnownPlayerPos;
+    private float loseSightTimer = 0f;
+    private float searchTimer = 0f;
+    private bool reachedSearchPoint = false;
+
     // chase
     [Header("Chase Settings")]
     [SerializeField] private float chaseSpeed = 5f;
@@ -149,6 +159,10 @@ public class EnemyChase : MonoBehaviour
                 // no need to write anything here -> gotta check player side
                 if (chaseLight != null) chaseLight.enabled = false;
                 break;
+            
+            case EnemyStates.Searching:
+                Search();
+                break;
         }
     }
 
@@ -268,6 +282,9 @@ public class EnemyChase : MonoBehaviour
         waitTimer = 0f;
         stuckTimer = 0f;
 
+        loseSightTimer = 0f;
+        
+
         agent.isStopped = false;
         agent.speed = chaseSpeed;
         agent.stoppingDistance = stoppingDistance;
@@ -299,6 +316,22 @@ public class EnemyChase : MonoBehaviour
             lastShakeTime = Time.time;
         }
 
+        // Technically still cheats to find the player for the loseSight timer, but after the timer expires it'll go to searching legitimately.
+        if (CanSeePlayer())
+        {
+            loseSightTimer = 0f;
+        }
+        else
+        {
+            loseSightTimer += Time.deltaTime;
+            if (loseSightTimer >= loseSightTime)
+            {
+                lastKnownPlayerPos = player.position;
+                StartSearch(lastKnownPlayerPos, false);
+                return;
+            }
+        }
+
         //if (!isChaseMusicPlaying)
         //{
         //    AudioManager.Instance.PlayMusic(AudioManager.Instance.chaseMusic);
@@ -309,11 +342,74 @@ public class EnemyChase : MonoBehaviour
 
     }
 
+    // SEARCHING
+    private void StartSearch(Vector3 targetPos, bool lookInPlace)
+    {
+        state = EnemyStates.Searching;
+        if (chaseLight != null) chaseLight.enabled = false;
+        animator.SetBool("playerSpotted", false);
+        AudioManager.Instance.PlayMusic(AudioManager.Instance.backgroundMusic);
+
+        agent.isStopped = false;
+        agent.stoppingDistance = patrolStoppingDistance;
+        searchTimer = searchDuration;
+        stuckTimer = 0f;
+
+        if (lookInPlace)
+        {
+            reachedSearchPoint = true;
+            agent.ResetPath();
+            animator.SetBool("isSearching", true);
+        }
+        else
+        {
+            reachedSearchPoint = false;
+            animator.SetBool("isSearching", false);
+            TrySetNavMeshDestination(targetPos);
+        }
+    }
+
+    private void Search()
+    {
+        // Chase again if mcgill spotted
+        if (CanSeePlayer())
+        {
+            animator.SetBool("isSearching", false);
+            StartChase();
+            return;
+        }
+
+        // Go to the last known position
+        if (!reachedSearchPoint)
+        {
+            if (!agent.pathPending)
+            {
+                float arriveThreshold = Mathf.Max(agent.stoppingDistance, patrolArriveTolerance);
+                if (!agent.hasPath || agent.remainingDistance <= arriveThreshold || agent.pathStatus == NavMeshPathStatus.PathInvalid)
+                {
+                    reachedSearchPoint = true;
+                    agent.ResetPath();
+                    animator.SetBool("isSearching", true);
+                }
+            }
+            return;
+        }
+
+        // Look around for searchDuration after go back to Patrol mode
+        searchTimer -= Time.deltaTime;
+        if (searchTimer <= 0f)
+        {
+            animator.SetBool("isSearching", false);
+            isPatrolling = false;
+            waitingAtPoint = false;
+            state = EnemyStates.Idle;
+        }
+    }
+
     // STUN
 
     public void Stun()
     {
-        animator.SetBool("isSearching", true); // looking around animation
 
         if (state == EnemyStates.Inactive) return; // ignore if enemy alr stunned
         if (player == null) return;
@@ -368,7 +464,6 @@ public class EnemyChase : MonoBehaviour
 
         // recover
         agent.isStopped = false;
-        agent.speed = patrolSpeed;
         agent.stoppingDistance = patrolStoppingDistance;
 
         // reset
@@ -376,7 +471,7 @@ public class EnemyChase : MonoBehaviour
         waitingAtPoint = false;
         waitTimer = 0f;
         stuckTimer = 0f;
-        state = EnemyStates.Idle;
+        StartSearch(transform.position, true);
         //Debug.Log("enemy recovered and returning to patrol");
     }
 
