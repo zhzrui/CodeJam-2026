@@ -348,7 +348,7 @@ public class EnemyChase : MonoBehaviour
         state = EnemyStates.Searching;
         if (chaseLight != null) chaseLight.enabled = false;
         animator.SetBool("playerSpotted", false);
-        AudioManager.Instance.PlayMusic(AudioManager.Instance.backgroundMusic);
+        AudioManager.Instance.PlayMusic(AudioManager.Instance.backgroundMusic, 1f);
 
         agent.isStopped = false;
         agent.stoppingDistance = patrolStoppingDistance;
