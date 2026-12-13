@@ -31,6 +31,9 @@ public class EnemyChase : MonoBehaviour
     [Header("Chase Settings")]
     [SerializeField] private float chaseSpeed = 5f;
     [SerializeField] private float stoppingDistance = 1.5f;
+    [SerializeField] private float repathInterval = 0.15f;
+    [SerializeField] private float navMeshSampleRadius = 2f;
+    private float nextRepathTime = 0f;
     //private bool isChaseMusicPlaying = false;
 
 
@@ -40,11 +43,14 @@ public class EnemyChase : MonoBehaviour
     [SerializeField] private Transform[] patrolPoints;
     [SerializeField] private float patrolSpeed = 3.5f;
     [SerializeField] private float waitTime = 0f;
+    [SerializeField] private float patrolArriveTolerance = 0.5f;
+    [SerializeField] private float patrolStuckTimeout = 1.5f;
     private float patrolStoppingDistance;
 
     private int currentPatrolIndex = 0;
     private float waitTimer = 0f;
     private bool waitingAtPoint = false;
+    private float stuckTimer = 0f;
 
     // stun
     // idk we can tweak this
@@ -146,6 +152,17 @@ public class EnemyChase : MonoBehaviour
         }
     }
 
+    // Yoinks the nearest NavMesh point around the target instead of setting directly to the player's position.
+    private bool TrySetNavMeshDestination(Vector3 targetPosition)
+    {
+        if (NavMesh.SamplePosition(targetPosition, out NavMeshHit hit, navMeshSampleRadius, NavMesh.AllAreas))
+        {
+            return agent.SetDestination(hit.position);
+        }
+
+        return false;
+    }
+
     // PATROLLING THE MAZE - IDLE
     private void Patrol()
     {
@@ -176,25 +193,63 @@ public class EnemyChase : MonoBehaviour
         // start moving to patrol point
         if (!isPatrolling)
         {
-            agent.SetDestination(patrolPoints[currentPatrolIndex].position);
+            Transform targetPoint = patrolPoints[currentPatrolIndex];
+            if (targetPoint == null || !TrySetNavMeshDestination(targetPoint.position))
+            {
+                currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                return;
+            }
+
             isPatrolling = true;
+            stuckTimer = 0f;
             //Debug.Log("moving towards " + currentPatrolIndex);
         }
 
         // check if dest has been reached
         if (isPatrolling && !agent.pathPending)
         {
-            if (agent.remainingDistance <= agent.stoppingDistance)
+            if (agent.pathStatus == NavMeshPathStatus.PathInvalid)
             {
-                // DEBUGGING: FUCKING STOOOOOOP MOVINGGGG
-                if (!agent.hasPath || agent.velocity.sqrMagnitude < 0.01f)
+                agent.ResetPath();
+                currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                isPatrolling = false;
+                stuckTimer = 0f;
+                return;
+            }
+
+            float arriveThreshold = Mathf.Max(agent.stoppingDistance, patrolArriveTolerance);
+            if (!agent.hasPath || agent.remainingDistance <= arriveThreshold)
+            {
+                stuckTimer = 0f;
+                isPatrolling = false;
+
+                if (waitTime > 0f)
                 {
-                    //Debug.Log("reached point" + currentPatrolIndex);
                     agent.ResetPath();
-                    isPatrolling = false;
                     waitingAtPoint = true;
                     waitTimer = 0f;
                 }
+                else
+                {
+                    currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                }
+                return;
+            }
+
+            if (agent.velocity.sqrMagnitude < 0.05f)
+            {
+                stuckTimer += Time.deltaTime;
+                if (stuckTimer >= patrolStuckTimeout)
+                {
+                    agent.ResetPath();
+                    currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                    isPatrolling = false;
+                    stuckTimer = 0f;
+                }
+            }
+            else
+            {
+                stuckTimer = 0f;
             }
         }
     }
@@ -209,8 +264,9 @@ public class EnemyChase : MonoBehaviour
         if (chaseLight != null) chaseLight.enabled = true;
         
         isPatrolling = false;
-        waitingAtPoint = false ;
+        waitingAtPoint = false;
         waitTimer = 0f;
+        stuckTimer = 0f;
 
         agent.isStopped = false;
         agent.speed = chaseSpeed;
@@ -220,14 +276,20 @@ public class EnemyChase : MonoBehaviour
         AudioManager.Instance.PlayMusic(AudioManager.Instance.chaseMusic); // chase music
 
         // set dest to player
-        agent.SetDestination(player.position);
+        nextRepathTime = Time.time + repathInterval;
+        TrySetNavMeshDestination(player.position);
         Debug.Log("started chasing player");
     }
 
     private void Chase()
     {
         if (player == null) return;
-        agent.SetDestination(player.position); // keep updating player's position
+
+        if (Time.time >= nextRepathTime || (!agent.hasPath && !agent.pathPending))
+        {
+            nextRepathTime = Time.time + repathInterval;
+            TrySetNavMeshDestination(player.position);
+        }
         
         // shake camera on an interval
 
@@ -313,6 +375,7 @@ public class EnemyChase : MonoBehaviour
         isPatrolling = false;
         waitingAtPoint = false;
         waitTimer = 0f;
+        stuckTimer = 0f;
         state = EnemyStates.Idle;
         //Debug.Log("enemy recovered and returning to patrol");
     }
