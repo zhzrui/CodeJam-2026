@@ -27,11 +27,32 @@ public class EnemyChase : MonoBehaviour
     [SerializeField] private float visionAngle = 360f;
     [SerializeField] private LayerMask obstacleMask; // idk why i have this but we might need this, loadbearing layermask
 
+    // searching state details
+    [Header("Searching State")]
+    [SerializeField] private float loseSightTime = 5f;   
+    [SerializeField] private float searchDuration = 10f; 
+
+    private Vector3 lastKnownPlayerPos;
+    private float loseSightTimer = 0f;
+    private float searchTimer = 0f;
+    private bool reachedSearchPoint = false;
+
     // chase
     [Header("Chase Settings")]
     [SerializeField] private float chaseSpeed = 5f;
     [SerializeField] private float stoppingDistance = 1.5f;
+    [SerializeField] private float repathInterval = 0.15f;
+    [SerializeField] private float navMeshSampleRadius = 2f;
+    private float nextRepathTime = 0f;
     //private bool isChaseMusicPlaying = false;
+
+    [Header("Stalking")]
+    [SerializeField] private float stalkInterval = 20f;  
+    [SerializeField] private float stalkDuration = 20f;  
+    [SerializeField] private float stalkSpeed = 3f;      
+
+    private float stalkCooldownTimer;
+    private float stalkTimer;
 
 
     // patrol points
@@ -40,11 +61,14 @@ public class EnemyChase : MonoBehaviour
     [SerializeField] private Transform[] patrolPoints;
     [SerializeField] private float patrolSpeed = 3.5f;
     [SerializeField] private float waitTime = 0f;
+    [SerializeField] private float patrolArriveTolerance = 0.5f;
+    [SerializeField] private float patrolStuckTimeout = 1.5f;
     private float patrolStoppingDistance;
 
     private int currentPatrolIndex = 0;
     private float waitTimer = 0f;
     private bool waitingAtPoint = false;
+    private float stuckTimer = 0f;
 
     // stun
     // idk we can tweak this
@@ -69,6 +93,7 @@ public class EnemyChase : MonoBehaviour
 
         impulseSource = GetComponent<CinemachineImpulseSource>();
         if (chaseLight != null) chaseLight.enabled = false;
+        stalkCooldownTimer = stalkInterval;
     }
 
     //ENEMY STATES
@@ -77,7 +102,8 @@ public class EnemyChase : MonoBehaviour
         Idle,
         Chasing,
         Searching,
-        Inactive
+        Inactive,
+        Stalking
     }
 
     private EnemyStates state = EnemyStates.Idle; // DEFAULT ENEMY STATE
@@ -131,7 +157,16 @@ public class EnemyChase : MonoBehaviour
                 }
                 else
                 {
-                    Patrol();
+                    stalkCooldownTimer -= Time.deltaTime;
+                    if(stalkCooldownTimer <= 0f)
+                    {
+                        StartStalk();
+                    }
+                    else
+                    {
+                        Patrol();
+                    }
+                    
                 }
                 break;
 
@@ -143,7 +178,26 @@ public class EnemyChase : MonoBehaviour
                 // no need to write anything here -> gotta check player side
                 if (chaseLight != null) chaseLight.enabled = false;
                 break;
+            
+            case EnemyStates.Searching:
+                Search();
+                break;
+            
+            case EnemyStates.Stalking:
+                Stalk();
+                break;
         }
+    }
+
+    // Yoinks the nearest NavMesh point around the target instead of setting directly to the player's position.
+    private bool TrySetNavMeshDestination(Vector3 targetPosition)
+    {
+        if (NavMesh.SamplePosition(targetPosition, out NavMeshHit hit, navMeshSampleRadius, NavMesh.AllAreas))
+        {
+            return agent.SetDestination(hit.position);
+        }
+
+        return false;
     }
 
     // PATROLLING THE MAZE - IDLE
@@ -176,25 +230,63 @@ public class EnemyChase : MonoBehaviour
         // start moving to patrol point
         if (!isPatrolling)
         {
-            agent.SetDestination(patrolPoints[currentPatrolIndex].position);
+            Transform targetPoint = patrolPoints[currentPatrolIndex];
+            if (targetPoint == null || !TrySetNavMeshDestination(targetPoint.position))
+            {
+                currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                return;
+            }
+
             isPatrolling = true;
+            stuckTimer = 0f;
             //Debug.Log("moving towards " + currentPatrolIndex);
         }
 
         // check if dest has been reached
         if (isPatrolling && !agent.pathPending)
         {
-            if (agent.remainingDistance <= agent.stoppingDistance)
+            if (agent.pathStatus == NavMeshPathStatus.PathInvalid)
             {
-                // DEBUGGING: FUCKING STOOOOOOP MOVINGGGG
-                if (!agent.hasPath || agent.velocity.sqrMagnitude < 0.01f)
+                agent.ResetPath();
+                currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                isPatrolling = false;
+                stuckTimer = 0f;
+                return;
+            }
+
+            float arriveThreshold = Mathf.Max(agent.stoppingDistance, patrolArriveTolerance);
+            if (!agent.hasPath || agent.remainingDistance <= arriveThreshold)
+            {
+                stuckTimer = 0f;
+                isPatrolling = false;
+
+                if (waitTime > 0f)
                 {
-                    //Debug.Log("reached point" + currentPatrolIndex);
                     agent.ResetPath();
-                    isPatrolling = false;
                     waitingAtPoint = true;
                     waitTimer = 0f;
                 }
+                else
+                {
+                    currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                }
+                return;
+            }
+
+            if (agent.velocity.sqrMagnitude < 0.05f)
+            {
+                stuckTimer += Time.deltaTime;
+                if (stuckTimer >= patrolStuckTimeout)
+                {
+                    agent.ResetPath();
+                    currentPatrolIndex = (currentPatrolIndex + 1) % patrolPoints.Length;
+                    isPatrolling = false;
+                    stuckTimer = 0f;
+                }
+            }
+            else
+            {
+                stuckTimer = 0f;
             }
         }
     }
@@ -209,8 +301,14 @@ public class EnemyChase : MonoBehaviour
         if (chaseLight != null) chaseLight.enabled = true;
         
         isPatrolling = false;
-        waitingAtPoint = false ;
+        waitingAtPoint = false;
         waitTimer = 0f;
+        stuckTimer = 0f;
+
+        stalkCooldownTimer = stalkInterval;
+
+        loseSightTimer = 0f;
+        
 
         agent.isStopped = false;
         agent.speed = chaseSpeed;
@@ -220,14 +318,20 @@ public class EnemyChase : MonoBehaviour
         AudioManager.Instance.PlayMusic(AudioManager.Instance.chaseMusic); // chase music
 
         // set dest to player
-        agent.SetDestination(player.position);
+        nextRepathTime = Time.time + repathInterval;
+        TrySetNavMeshDestination(player.position);
         Debug.Log("started chasing player");
     }
 
     private void Chase()
     {
         if (player == null) return;
-        agent.SetDestination(player.position); // keep updating player's position
+
+        if (Time.time >= nextRepathTime || (!agent.hasPath && !agent.pathPending))
+        {
+            nextRepathTime = Time.time + repathInterval;
+            TrySetNavMeshDestination(player.position);
+        }
         
         // shake camera on an interval
 
@@ -235,6 +339,22 @@ public class EnemyChase : MonoBehaviour
         {
             CameraShakeManager.Instance.CameraShake(impulseSource, 1f);
             lastShakeTime = Time.time;
+        }
+
+        // Technically still cheats to find the player for the loseSight timer, but after the timer expires it'll go to searching legitimately.
+        if (CanSeePlayer())
+        {
+            loseSightTimer = 0f;
+        }
+        else
+        {
+            loseSightTimer += Time.deltaTime;
+            if (loseSightTimer >= loseSightTime)
+            {
+                lastKnownPlayerPos = player.position;
+                StartSearch(lastKnownPlayerPos, false);
+                return;
+            }
         }
 
         //if (!isChaseMusicPlaying)
@@ -247,11 +367,129 @@ public class EnemyChase : MonoBehaviour
 
     }
 
+    // SEARCHING
+    private void StartSearch(Vector3 targetPos, bool lookInPlace)
+    {
+        state = EnemyStates.Searching;
+        if (chaseLight != null) chaseLight.enabled = false;
+        animator.SetBool("playerSpotted", false);
+        AudioManager.Instance.PlayMusic(AudioManager.Instance.backgroundMusic, 1f);
+
+        agent.isStopped = false;
+        agent.stoppingDistance = patrolStoppingDistance;
+        searchTimer = searchDuration;
+        stuckTimer = 0f;
+
+        if (lookInPlace)
+        {
+            reachedSearchPoint = true;
+            agent.ResetPath();
+            animator.SetBool("isSearching", true);
+        }
+        else
+        {
+            reachedSearchPoint = false;
+            animator.SetBool("isSearching", false);
+            TrySetNavMeshDestination(targetPos);
+        }
+    }
+
+    private void Search()
+    {
+        // Chase again if mcgill spotted
+        if (CanSeePlayer())
+        {
+            animator.SetBool("isSearching", false);
+            StartChase();
+            return;
+        }
+
+        // Go to the last known position
+        if (!reachedSearchPoint)
+        {
+            if (!agent.pathPending)
+            {
+                float arriveThreshold = Mathf.Max(agent.stoppingDistance, patrolArriveTolerance);
+                if (!agent.hasPath || agent.remainingDistance <= arriveThreshold || agent.pathStatus == NavMeshPathStatus.PathInvalid)
+                {
+                    reachedSearchPoint = true;
+                    agent.ResetPath();
+                    animator.SetBool("isSearching", true);
+                }
+            }
+            return;
+        }
+
+        // Look around for searchDuration after go back to Patrol mode
+        searchTimer -= Time.deltaTime;
+        if (searchTimer <= 0f)
+        {
+            animator.SetBool("isSearching", false);
+            isPatrolling = false;
+            waitingAtPoint = false;
+            stalkCooldownTimer = stalkInterval;
+            state = EnemyStates.Idle;
+        }
+    }
+
+    // STALKING
+    private void StartStalk()
+    {
+        state = EnemyStates.Stalking;
+        if (chaseLight != null) chaseLight.enabled = false;
+        animator.SetBool("isSearching", false);
+        animator.SetBool("playerSpotted", false);
+
+        isPatrolling = false;
+        waitingAtPoint = false;
+        stuckTimer = 0f;
+        stalkTimer = stalkDuration;
+
+        agent.isStopped = false;
+        agent.speed = stalkSpeed;
+        agent.stoppingDistance = patrolStoppingDistance;
+
+        TrySetNavMeshDestination(player.position);
+    }
+
+    private void Stalk()
+    {
+        // Chase
+        if (CanSeePlayer())
+        {
+            StartChase();
+            return;
+        }
+
+        stalkTimer -= Time.deltaTime;
+
+        if (!agent.pathPending)
+        {
+            float arriveThreshold = Mathf.Max(agent.stoppingDistance, patrolArriveTolerance);
+            bool reached = !agent.hasPath || agent.remainingDistance <= arriveThreshold || agent.pathStatus == NavMeshPathStatus.PathInvalid;
+
+            if (reached)
+            {
+                // Search at destination
+                stalkCooldownTimer = stalkInterval;
+                StartSearch(transform.position, true);
+                return;
+            }
+        }
+
+        if (stalkTimer <= 0f)
+        {
+            // Go back to patrolling
+            stalkCooldownTimer = stalkInterval;
+            isPatrolling = false;
+            state = EnemyStates.Idle;
+        }
+    }
+
     // STUN
 
     public void Stun()
     {
-        animator.SetBool("isSearching", true); // looking around animation
 
         if (state == EnemyStates.Inactive) return; // ignore if enemy alr stunned
         if (player == null) return;
@@ -306,14 +544,14 @@ public class EnemyChase : MonoBehaviour
 
         // recover
         agent.isStopped = false;
-        agent.speed = patrolSpeed;
         agent.stoppingDistance = patrolStoppingDistance;
 
         // reset
         isPatrolling = false;
         waitingAtPoint = false;
         waitTimer = 0f;
-        state = EnemyStates.Idle;
+        stuckTimer = 0f;
+        StartSearch(transform.position, true);
         //Debug.Log("enemy recovered and returning to patrol");
     }
 
